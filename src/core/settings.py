@@ -7,7 +7,8 @@ Contract:
       e.g. ChromaSettings(). Entrypoints do that once, at startup.
     - Each entrypoint loads only the groups it needs:
 
-          serving : ServingSettings.load()   (chroma, registry, llm, redis, api)
+          serving : ServingSettings.load()   (chroma, registry, llm, redis, api,
+                                              rate_limit, score_gate)
           ingest  : load_groups(ChromaSettings)
           eval    : load_groups(ChromaSettings, EvalLLMSettings)
 
@@ -40,6 +41,7 @@ CONFIG_ENV = ENV_DIR / "config.env"   # non-secret, shared by every group
 HF_ENV = ENV_DIR / "hf.env"           # HF_TOKEN
 LLM_ENV = ENV_DIR / "llm.env"         # ANTHROPIC_API_KEY
 EVAL_ENV = ENV_DIR / "eval.env"       # GROQ_API_KEY, GEMINI_API_KEY
+RATELIMIT_ENV = ENV_DIR / "ratelimit.env"   # RATE_LIMIT_HMAC_SECRET
 
 
 # Required values must be non-empty. Without this, a blank line like
@@ -94,6 +96,12 @@ class LLMSettings(_GroupSettings):
     llm_model: str = "claude-sonnet-4-6"        # LLM_MODEL
     llm_max_tokens: int = 600                   # LLM_MAX_TOKENS
 
+    # Decision 11d. Placeholder until the latency benchmark script:
+    # final value = slowest observed llm_ms x 1.5-2.
+    llm_timeout_s: float = Field(120.0, gt=0)   # LLM_TIMEOUT_S
+    # 1 retry: worst case one user request = 2 Claude calls (accepted, option A).
+    llm_max_retries: int = Field(1, ge=0)       # LLM_MAX_RETRIES
+
 
 class EvalLLMSettings(_GroupSettings):
     """Generator + judge models for the eval harness. Eval only — never serving."""
@@ -108,6 +116,63 @@ class RedisSettings(_GroupSettings):
     """Rate limiter backend. Serving only."""
 
     redis_url: str = "redis://localhost:6379/0"   # REDIS_URL
+
+    # Decision 7. redis-py 8.2.0 defaults (5 s timeouts, 10 retries) make a
+    # hung Redis cost ~60 s per call; these make every failure fail fast.
+    # Each one limits a different stage of one call:
+    redis_pool_timeout_s: float = Field(0.25, gt=0)     # REDIS_POOL_TIMEOUT_S — wait for a free pooled connection (busy)
+    redis_connect_timeout_s: float = Field(0.25, gt=0)  # REDIS_CONNECT_TIMEOUT_S — TCP connect (down)
+    redis_socket_timeout_s: float = Field(0.25, gt=0)   # REDIS_SOCKET_TIMEOUT_S — wait for the reply (hung)
+    redis_retries: int = Field(1, ge=0)                 # REDIS_RETRIES — absorbs one stale pooled connection
+    redis_max_connections: int = Field(20, gt=0)        # REDIS_MAX_CONNECTIONS — BlockingConnectionPool size
+
+
+class RateLimitSettings(_GroupSettings):
+    """Per-client and global request limits (decisions 1, 2, 8). Serving only."""
+
+    model_config = SettingsConfigDict(env_file=(CONFIG_ENV, RATELIMIT_ENV))
+
+    # Key for HMAC-SHA256(secret, ip). Secret: lives in env/ratelimit.env,
+    # never in config.env. Changing it resets every bucket (new keys).
+    rate_limit_hmac_secret: NonEmptySecret       # RATE_LIMIT_HMAC_SECRET — required
+
+    # /feedback: token bucket + per-client daily cap + global daily cap
+    feedback_burst: int = Field(5, ge=1)          # FEEDBACK_BURST — bucket capacity
+    feedback_refill_s: float = Field(180, gt=0)   # FEEDBACK_REFILL_S — seconds per token
+    feedback_client_daily: int = Field(30, ge=1)  # FEEDBACK_CLIENT_DAILY
+    feedback_global_daily: int = Field(100, ge=1) # FEEDBACK_GLOBAL_DAILY — ~$1.50/day
+
+    # /score: token bucket only
+    score_burst: int = Field(10, ge=1)            # SCORE_BURST
+    score_refill_s: float = Field(30, gt=0)       # SCORE_REFILL_S
+
+    # What a route does when Redis can't be reached (decision 8)
+    feedback_on_redis_down: Literal["open", "closed"] = "closed"   # FEEDBACK_ON_REDIS_DOWN
+    score_on_redis_down: Literal["open", "closed"] = "open"        # SCORE_ON_REDIS_DOWN
+
+    @field_validator("rate_limit_hmac_secret")
+    @classmethod
+    def _long_enough(cls, value: SecretStr) -> SecretStr:
+        # A short secret is guessable, and then the hashed IPs can be brute-forced.
+        if len(value.get_secret_value()) < 32:
+            raise ValueError("must be at least 32 characters")
+        return value
+
+
+class ScoreGateSettings(_GroupSettings):
+    """/score inference limiter (decision 11). Serving only.
+
+    Placeholders until the t3.large benchmark (PyTorch threads {1,2} x permits
+    {1,2,3}). Queue cap and wait timeout come from patience B and pass time T:
+        score_max_waiting = floor(B / T) - 1
+        score_max_wait_s  = B - T
+    (B = 15 s, T = 2 s estimate.)
+    """
+
+    score_permits: int = Field(1, ge=1)            # SCORE_PERMITS — forward passes at once
+    score_max_waiting: int = Field(6, ge=0)        # SCORE_MAX_WAITING — queue cap (0 = never wait)
+    score_max_wait_s: float = Field(13.0, gt=0)    # SCORE_MAX_WAIT_S — safety-net timeout
+    torch_threads: int = Field(2, ge=1)            # TORCH_THREADS — PyTorch threads inside one pass
 
 
 class ApiSettings(_GroupSettings):
@@ -185,6 +250,8 @@ class ServingSettings:
     llm: LLMSettings
     redis: RedisSettings
     api: ApiSettings
+    rate_limit: RateLimitSettings
+    score_gate: ScoreGateSettings
 
     @classmethod
     def load(cls) -> "ServingSettings":
@@ -194,4 +261,6 @@ class ServingSettings:
             LLMSettings,
             RedisSettings,
             ApiSettings,
+            RateLimitSettings,
+            ScoreGateSettings,
         ))

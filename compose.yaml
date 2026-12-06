@@ -48,6 +48,7 @@ services:
       - env/config.env         # non-secret config (committed)
       - env/hf.env             # HF_TOKEN
       - env/llm.env            # ANTHROPIC_API_KEY
+      - env/ratelimit.env      # RATE_LIMIT_HMAC_SECRET
     environment:               # container-only overrides
       CHROMA_HOST: chroma      # DNS name on the compose network
       CHROMA_PORT: 8000        # chroma's port INSIDE the network
