@@ -71,6 +71,15 @@ def create_app() -> FastAPI:
         settings.chroma.host, settings.chroma.port,
         settings.api.log_level, ",".join(settings.api.cors_origins),
     )
+    # Step 3 numbers (decision 11e): after a benchmark, this line shows which
+    # values the server is actually running with. Not logged: the HMAC secret.
+    logger.info(
+        "config score_permits=%d score_max_waiting=%d score_max_wait_s=%.1f "
+        "torch_threads=%d llm_timeout_s=%.0f llm_max_retries=%d",
+        settings.score_gate.score_permits, settings.score_gate.score_max_waiting,
+        settings.score_gate.score_max_wait_s, settings.score_gate.torch_threads,
+        settings.llm.llm_timeout_s, settings.llm.llm_max_retries,
+    )
 
     # ------------------------------------------------------------------
     # Phase 1c — middleware
@@ -82,6 +91,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         # Browsers hide custom response headers from frontend JS unless exposed.
+        # Retry-After: so the frontend can say "try again in N seconds".
         expose_headers=["X-Request-ID", "Retry-After"],
     )
     # MUST stay last: the last middleware added is the OUTERMOST layer, so the

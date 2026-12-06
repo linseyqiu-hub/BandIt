@@ -8,13 +8,25 @@
 # Rebuild: docker compose up --build (rebuilds images)
 # Logs:    docker compose logs -f api
 # Ingest:  docker compose run --rm ingest
+# Tests:   docker compose --profile test up -d redis-test
+#          python -m pytest -q
+#          docker compose --profile test down
 #
 # Services on a private network:
 #   api    — FastAPI app, the ONLY published port
 #   chroma — vector search, official image, no published port
-#   redis  — rate limiter (placeholder, nothing uses it yet)
+#   redis  — rate limiter: token buckets + daily counters (AOF on a
+#            volume), no published port
 #   ingest — one-off job (profile "tools"): fills Chroma from
 #            ./data, then exits. Skipped by plain "compose up".
+#   redis-test — throwaway Redis for pytest (profile "test"), bound to
+#            127.0.0.1:6380 only. Never started in production.
+#
+# Restart policy: unless-stopped on long-running services — Docker
+# restarts a container whose process EXITS (crash, killed for memory)
+# and after a reboot, but not one you stopped yourself. It does NOT
+# restart an "unhealthy" container (e.g. a hung Redis): healthchecks
+# only report. That is a Kubernetes liveness probe's job (Step 7).
 #
 # Config comes from env/ (see env/config.env):
 #   env_file:    → the same per-concern files the host uses
@@ -42,6 +54,7 @@ services:
       target: serving          # Dockerfile stage
     image: bandit-api
     logging: *default-logging
+    restart: unless-stopped
     ports:
       - "8000:8000"            # the one hole in the wall
     env_file:
@@ -58,6 +71,12 @@ services:
     depends_on:
       chroma:
         condition: service_healthy
+      redis:
+        # service_started, NOT service_healthy: a broken Redis must not
+        # stop the api from starting — /score fails OPEN without Redis
+        # (decision 8). This only orders startup; lifespan logs a WARNING
+        # if Redis isn't reachable yet.
+        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -90,6 +109,7 @@ services:
   chroma:
     image: chromadb/chroma:1.5.9
     logging: *default-logging
+    restart: unless-stopped
     volumes:
       - chroma-data:/data      # collections persist across restarts
     healthcheck:
@@ -100,15 +120,38 @@ services:
       retries: 3
     # No ports: — only reachable from the compose network
 
-  # ── Redis (placeholder) ─────────────────────────────────
+  # ── Redis (rate limiter) ────────────────────────────────
   redis:
     image: redis:7-alpine
     logging: *default-logging
-    # No volumes — rate limit buckets refill naturally,
-    # losing them on restart is harmless.
+    restart: unless-stopped    # a crash → back in seconds (decision 10)
+    # AOF (decision 9): every write is appended to a log; fsync to disk
+    # once per second → a crash loses at most ~1 s of counts. Without it,
+    # a restart would reset the daily counters (the global cap = budget).
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data       # AOF survives "compose down" / recreate
+    healthcheck:
+      # Reports healthy/unhealthy in "docker compose ps". Does NOT restart.
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     # No ports: — only reachable from the compose network
+
+  # ── Redis for tests (profile "test") ────────────────────
+  # Same image as production, so limit.lua runs on the same Redis/Lua.
+  # No AOF, no volume: tests empty it freely. 127.0.0.1 only → reachable
+  # from this machine, not from the network.
+  redis-test:
+    image: redis:7-alpine
+    logging: *default-logging
+    profiles: [test]
+    ports:
+      - "127.0.0.1:6380:6379"
 
 
 volumes:
   model-cache:      # HF model downloads — survives container rebuilds
   chroma-data:      # vector index — survives container rebuilds
+  redis-data:       # Redis AOF — rate-limit state survives restarts

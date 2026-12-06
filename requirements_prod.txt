@@ -33,6 +33,12 @@ chromadb-client==1.5.9
 # --- external APIs ---------------------------------------------------------
 anthropic==0.104.0
 
+# --- rate limiter ----------------------------------------------------------
+# redis.asyncio client: BlockingConnectionPool, AsyncScript (EVALSHA with
+# automatic reload after a Redis restart). Every redis-py fact in the Step 3
+# design was verified on this exact version.
+redis==8.2.0
+
 # --- numerics --------------------------------------------------------------
 numpy==2.3.5
 
