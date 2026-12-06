@@ -9,8 +9,9 @@ them on shutdown. It never reads the environment itself.
 Shared-resource contract — read before adding anything to app.state
 ---------------------------------------------------------------------
 Every object stored on app.state is created ONCE per process and shared by
-every request. /score and /feedback are plain `def` endpoints, so FastAPI
-runs them on a pool of worker threads (default 40), and these objects are
+every request. /feedback is a plain `def` endpoint, so FastAPI runs it on
+worker threads (shared limiter of 40); /score's forward pass also runs on
+worker threads (via the score gate, its own limiter). So these objects are
 used from many threads AT THE SAME TIME.
 
 Anything added here must therefore be:
@@ -35,7 +36,20 @@ Current resources on app.state:
   chroma_client     Chroma HttpClient    wraps one httpx.Client (thread-safe pool).
                                          No public close; released with the process.
   llm_client        Anthropic            wraps one httpx.Client (thread-safe pool).
+                                         timeout / max_retries from LLMSettings
+                                         (SDK default is 600 s + 2 retries).
                                          Closed on shutdown.
+
+ASYNC resources (Step 3) — a different rule:
+  These belong to the event loop that created them (redis-py 8.2.0 asyncio
+  client). Use them ONLY from the event loop — async dependencies and
+  `async def` routes — NEVER from a worker thread or a `def` route.
+  Thread-safety does not apply: everything on the loop runs one at a time.
+
+  redis             redis.asyncio.Redis  owns a BlockingConnectionPool (decision 7).
+                                         Closed on shutdown (aclose closes the pool).
+  rate_limiter      RateLimiter          per-client limits via limit.lua. No close.
+  score_gate        ScoreGate            in-memory /score permits + bulkhead. No close.
 """
 
 import asyncio
@@ -46,11 +60,17 @@ from anthropic import Anthropic
 from chromadb import HttpClient
 from chromadb.api import ClientAPI
 from fastapi import FastAPI
+from redis.asyncio import BlockingConnectionPool, Redis
+from redis.asyncio.retry import Retry          # the ASYNC Retry — not redis.retry
+from redis.backoff import NoBackoff
 from sentence_transformers import SentenceTransformer
+import torch
 
 from core.constants import EMBEDDING_MODEL
 from core.embedding import ThreadSafeEmbedder
 from inference import BandItInferenceEngine
+from ratelimit.limiter import LimiterUnavailable, RateLimiter
+from ratelimit.score_gate import ScoreGate
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +89,12 @@ async def lifespan(app: FastAPI):
     # started Chroma time to boot — so the retry below usually succeeds on
     # the first attempt. (compose's depends_on: service_healthy is the
     # primary guard; the retry is the safety net.)
+
+    # 0. PyTorch threads per forward pass (decision 11b). FIRST: it must be
+    #    set before any model code runs. Explicit, so the benchmark math has
+    #    a known input instead of a machine-dependent default.
+    torch.set_num_threads(settings.score_gate.torch_threads)
+    logger.info("torch threads=%d", torch.get_num_threads())
 
     # 1. scoring model — checkpoint source passed in from settings
     logger.info("loading inference engine")
@@ -98,10 +124,28 @@ async def lifespan(app: FastAPI):
 
     # 4. LLM client — ONE per process, reused by every /feedback request.
     #    Reuses pooled TLS connections instead of a fresh handshake per call.
+    #    timeout + max_retries (decision 11d): the SDK default (600 s, 2
+    #    retries) could hold a /feedback thread for ~30 min on a hung call.
     app.state.llm_client = Anthropic(
         api_key=settings.llm.anthropic_api_key.get_secret_value(),
+        timeout=settings.llm.llm_timeout_s,
+        max_retries=settings.llm.llm_max_retries,
     )
     logger.info("llm client ready")
+
+    # 5. Redis + rate limiter + score gate (Step 3).
+    #    Every Redis failure fails FAST (decision 7); each timeout limits one
+    #    stage of a call: wait for a pooled connection → connect → reply.
+    app.state.redis = _connect_redis(settings.redis)
+    app.state.rate_limiter = RateLimiter(app.state.redis, settings.rate_limit)
+    app.state.score_gate = ScoreGate(settings.score_gate)
+    #    One check at startup, WARNING only: Redis being down must not stop
+    #    the api (per-route fail open / closed handles requests, decision 8).
+    try:
+        await app.state.rate_limiter.ping()
+        logger.info("redis connected")
+    except LimiterUnavailable as exc:
+        logger.warning("redis not reachable at startup reason=%s", exc.reason)
 
     logger.info("all resources loaded, app ready")
 
@@ -112,9 +156,34 @@ async def lifespan(app: FastAPI):
     # ------------------------------------------------------------------ #
     logger.info("shutting down")
     app.state.llm_client.close()   # release its HTTP connection pool
+    await app.state.redis.aclose() # from_pool → also disconnects the pool
     # inference_engine / embedding_model: plain in-memory objects, nothing to close.
     # chroma_client: no public close() in chromadb 1.5.9; freed with the process.
     logger.info("shutdown complete")
+
+def _connect_redis(redis_settings) -> Redis:
+    """
+    Build the async Redis client (decision 7). Lazy: no network I/O here;
+    the first command opens the first connection.
+
+    BlockingConnectionPool, not ConnectionPool: when all connections are
+    busy, a request WAITS (up to redis_pool_timeout_s) instead of failing at
+    once — the plain pool would make a traffic spike skip the limiter.
+
+    Redis.from_pool: the client OWNS the pool, so aclose() at shutdown
+    disconnects it too (Redis(connection_pool=pool) would not).
+    """
+    s = redis_settings
+    pool = BlockingConnectionPool.from_url(
+        s.redis_url,
+        max_connections=s.redis_max_connections,
+        timeout=s.redis_pool_timeout_s,               # stage 1: wait for a free connection
+        socket_connect_timeout=s.redis_connect_timeout_s,  # stage 2: TCP connect
+        socket_timeout=s.redis_socket_timeout_s,      # stage 3: wait for the reply
+        retry=Retry(NoBackoff(), s.redis_retries),
+    )
+    return Redis.from_pool(pool)
+
 
 async def _connect_chroma(host: str, port: int) -> ClientAPI:
     """

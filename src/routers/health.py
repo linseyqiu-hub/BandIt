@@ -11,6 +11,7 @@ Two endpoints, two different questions, two different consequences:
                          Checks loaded models + reachable dependencies.
                          Failing means stop routing traffic here, but do
                          NOT restart — restarting the API cannot fix Chroma.
+                         Redis is reported in the body but never fails it.
 Logging:
   /health  never logged — success is noise, and a hung process cannot log its
            own failure; Docker records failed probes (docker ps / inspect).
@@ -23,10 +24,12 @@ body. The body exists for humans debugging with curl.
 """
 
 import logging
+from anyio import to_thread
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from core.constants import MODEL_NAME
+from ratelimit.limiter import LimiterUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +54,7 @@ async def health():
 
 
 @router.get("/ready")
-def ready(request: Request):
+async def ready(request: Request):
     """
     Readiness probe. Returns 200 only if every resource needed to serve
     a scoring or feedback request is available; 503 otherwise.
@@ -59,9 +62,14 @@ def ready(request: Request):
     Reports the result of EVERY check rather than short-circuiting on the
     first failure, so one curl tells you the whole picture.
 
-    Plain `def` (not `async def`) on purpose: heartbeat() is a blocking
-    network call. FastAPI runs sync endpoints in a worker thread, so a slow
-    Chroma can't freeze the event loop for every other request.
+    `async def`: the Redis check uses the async client, which must stay on
+    the event loop. Chroma's heartbeat() is still a BLOCKING network call,
+    so it is sent to a worker thread (to_thread.run_sync) — a slow Chroma
+    can't freeze the loop.
+
+    Redis is REPORTED but does NOT decide readiness (decision 10): with
+    Redis down, /score still works (fail open). Failing readiness would make
+    a load balancer pull the whole api out of service, /score included.
     """
     state = request.app.state
 
@@ -72,17 +80,24 @@ def ready(request: Request):
     }
 
     # Dependency checks: any failure is a failed check, not a 500 from this
-    # endpoint. The error TYPE is kept for the log (generic, so a future
-    # redis check is one more entry here, not a new log line).
+    # endpoint. The error TYPE is kept for the log.
     errors: dict[str, str] = {}
- 
-    # Chroma lives in another container.
+
+    # Chroma lives in another container. Blocking call → worker thread.
     try:
-        state.chroma_client.heartbeat()
+        await to_thread.run_sync(state.chroma_client.heartbeat)
         checks["chroma"] = True
     except Exception as exc:
         checks["chroma"] = False
         errors["chroma"] = type(exc).__name__
+
+    # Redis: reported only. Uses the decision-7 timeouts (~0.5 s worst case).
+    try:
+        await state.rate_limiter.ping()
+        redis_status = "ok"
+    except LimiterUnavailable as exc:
+        redis_status = "down"
+        logger.warning("ready degraded redis=down reason=%s", exc.reason)
 
     ok = all(checks.values())
     if not ok:
@@ -92,7 +107,7 @@ def ready(request: Request):
             ",".join(failed),
             ",".join(f"{name}:{err}" for name, err in errors.items()) or "-",
         )
- 
+
 
     return JSONResponse(
         status_code=200 if ok else 503,
@@ -100,5 +115,6 @@ def ready(request: Request):
             "status": "ready" if ok else "not_ready",
             "model":  MODEL_NAME,
             "checks": checks,
+            "redis":  redis_status,   # informational: never changes the status code
         },
     )

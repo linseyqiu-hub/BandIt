@@ -82,7 +82,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         # Browsers hide custom response headers from frontend JS unless exposed.
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
     # MUST stay last: the last middleware added is the OUTERMOST layer, so the
     # request ID exists before any other middleware or route code runs.

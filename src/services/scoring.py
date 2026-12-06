@@ -82,30 +82,17 @@ def validate_input(question: str, essay: str) -> None:
 
 
 # ------------------------------------------------------------------
-# Score
+# Check (runs on the event loop, BEFORE the score gate)
 # ------------------------------------------------------------------
 
-def score_essay(question: str, essay: str, engine: BandItInferenceEngine) -> ScoreResponse:
+def check_input(question: str, essay: str) -> None:
     """
-    Validates input, runs inference, and returns a structured response.
+    Validates input and logs why it failed. Raises HTTPException 400.
 
-    This is the only function routers/scoring.py calls.
-    It knows nothing about HTTP — it takes plain strings, returns a Pydantic model.
-
-    Args:
-        question: IELTS task question string
-        essay:    candidate essay string
-        engine:   loaded BandItInferenceEngine from app.state
-
-    Returns:
-        ScoreResponse with scores + meta
-
-    Raises:
-        HTTPException 400 on validation failure
-        HTTPException 500 on inference failure
+    Cheap string checks only, so routers/scoring.py calls it on the event
+    loop before the score gate: an invalid essay gets its 400 straight away
+    and never takes a permit or a place in the line.
     """
-
-    # Run validation gates — raises 400 on first failure.
     # Log WHY (the fixed error code, never the text): the middleware only
     # sees status=400. INFO, not WARNING: a short essay is normal user behaviour.
     try:
@@ -113,6 +100,38 @@ def score_essay(question: str, essay: str, engine: BandItInferenceEngine) -> Sco
     except HTTPException as exc:
         logger.info("validation failed code=%s", exc.detail["code"])
         raise
+
+
+# ------------------------------------------------------------------
+# Score (runs in a worker thread, inside the score gate)
+# ------------------------------------------------------------------
+
+def score_essay(
+    question: str,
+    essay: str,
+    engine: BandItInferenceEngine,
+    wait_ms: int = 0,
+) -> ScoreResponse:
+    """
+    Runs inference on ALREADY-VALIDATED input and returns a structured response.
+
+    Call check_input() first. routers/scoring.py runs this through the score
+    gate (ratelimit/score_gate.py), which passes wait_ms (time spent waiting
+    for a permit) as the last argument. It knows nothing about HTTP routing —
+    it takes plain strings, returns a Pydantic model.
+
+    Args:
+        question: IELTS task question string
+        essay:    candidate essay string
+        engine:   loaded BandItInferenceEngine from app.state
+        wait_ms:  time this request waited in the score gate's line
+
+    Returns:
+        ScoreResponse with scores + meta
+
+    Raises:
+        HTTPException 500 on inference failure
+    """
 
     # Call the model — wrap in try/except so inference crashes
     # return a clean 500 instead of an ugly unhandled exception
@@ -138,15 +157,18 @@ def score_essay(question: str, essay: str, engine: BandItInferenceEngine) -> Sco
     # Counts and derived numbers only — never the essay or question text.
     # Question and essay are tokenized SEPARATELY (dual encoder), each up to
     # MAX_LENGTH, so essay_tokens alone decides truncation.
+    # wait_ms vs inference_ms: slow because of the line, or because of the model?
     logger.info(
         "score done essay_words=%d question_words=%d essay_tokens=%d truncated=%s "
-        "tokens_dropped=%d tr=%.1f cc=%.1f lr=%.1f gra=%.1f overall=%.1f inference_ms=%d",
+        "tokens_dropped=%d tr=%.1f cc=%.1f lr=%.1f gra=%.1f overall=%.1f "
+        "wait_ms=%d inference_ms=%d",
         result["word_count"], len(question.split()),
         result["token_count"], result["truncated"],
         max(0, result["token_count"] - MAX_LENGTH),
         raw_scores["Task_Response"], raw_scores["Coherence_Cohesion"],
         raw_scores["Lexical_Resource"], raw_scores["Range_Accuracy"],
         raw_scores["Overall"],
+        wait_ms,
         (time.perf_counter() - t0) * 1000,
     )
 
