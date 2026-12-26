@@ -19,3 +19,8 @@ chroma/
 #env
 env/*.env
 !env/config.env
+
+# Terraform
+.terraform/
+*.tfstate*
+*.tfplan

@@ -1,0 +1,19 @@
+# Values we may want to change, in one place.
+
+variable "region" {
+  description = "AWS region. The account is limited to Ohio."
+  type        = string
+  default     = "us-east-2"
+}
+
+variable "availability_zone" {
+  description = "Zone of the data disk. The server must be in the same zone."
+  type        = string
+  default     = "us-east-2a"
+}
+
+variable "data_disk_gb" {
+  description = "Size of the data disk in GB."
+  type        = number
+  default     = 10
+}
