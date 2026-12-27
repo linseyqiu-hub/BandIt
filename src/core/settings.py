@@ -167,7 +167,7 @@ class RateLimitSettings(_GroupSettings):
 class ScoreGateSettings(_GroupSettings):
     """/score inference limiter (decision 11). Serving only.
 
-    Placeholders until the t3.large benchmark (PyTorch threads {1,2} x permits
+    Placeholders until the m7i-flex.large benchmark (PyTorch threads {1,2} x permits
     {1,2,3}). Queue cap and wait timeout come from patience B and pass time T:
         score_max_waiting = floor(B / T) - 1
         score_max_wait_s  = B - T
