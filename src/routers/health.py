@@ -95,17 +95,19 @@ async def ready(request: Request):
 
     # Reachable is not enough: an empty Chroma answers heartbeat() too, and
     # /feedback would then run without example essays and without an error.
-    min_rows = state.settings.chroma.min_rows
-    try:
-        rows = await to_thread.run_sync(count_rows, state)
-        checks["chroma_data"] = all(n >= min_rows for n in rows.values())
-        if not checks["chroma_data"]:
-            errors["chroma_data"] = (
-                f"essays={rows['essays']} questions={rows['questions']} min={min_rows}"
-            )
-    except Exception as exc:       # collection missing, or Chroma unreachable
-        checks["chroma_data"] = False
-        errors["chroma_data"] = type(exc).__name__
+    # If heartbeat() failed, don't ask: a stuck Chroma would cost a second timeout.
+    checks["chroma_data"] = False
+    if checks["chroma"]:
+        min_rows = state.settings.chroma.min_rows
+        try:
+            rows = await to_thread.run_sync(count_rows, state)
+            checks["chroma_data"] = all(n >= min_rows for n in rows.values())
+            if not checks["chroma_data"]:
+                errors["chroma_data"] = (
+                    f"essays={rows['essays']} questions={rows['questions']} min={min_rows}"
+                )
+        except Exception as exc:       # collection missing, or Chroma just died
+            errors["chroma_data"] = type(exc).__name__
 
     # Redis: reported only. Uses the decision-7 timeouts (~0.5 s worst case).
     try:

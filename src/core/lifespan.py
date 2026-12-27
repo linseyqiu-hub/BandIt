@@ -119,7 +119,7 @@ async def lifespan(app: FastAPI):
 
     # 3. vector store
     app.state.chroma_client = await _connect_chroma(
-        settings.chroma.host, settings.chroma.port
+        settings.chroma.host, settings.chroma.port, settings.chroma.timeout_s
     )
 
     # 4. LLM client — ONE per process, reused by every /feedback request.
@@ -185,7 +185,7 @@ def _connect_redis(redis_settings) -> Redis:
     return Redis.from_pool(pool)
 
 
-async def _connect_chroma(host: str, port: int) -> ClientAPI:
+async def _connect_chroma(host: str, port: int, timeout_s: float) -> ClientAPI:
     """
     Connect to Chroma with exponential backoff and return a client that has
     PROVEN it works (heartbeat succeeded).
@@ -204,6 +204,10 @@ async def _connect_chroma(host: str, port: int) -> ClientAPI:
     for attempt in range(1, CHROMA_CONNECT_ATTEMPTS + 1):
         try:
             candidate = HttpClient(host=host, port=port)
+            # chromadb-client 1.5.9 has no setting for this (it uses
+            # timeout=None), so we change its internal httpx client.
+            # tests/test_chroma_timeout.py fails if an update breaks it.
+            candidate._server._session.timeout = timeout_s
             candidate.heartbeat()
             logger.info("chroma connected attempt=%d", attempt)
             return candidate                      # only a proven client leaves

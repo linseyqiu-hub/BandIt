@@ -79,6 +79,12 @@ class ChromaSettings(_GroupSettings):
     # data must not also set the number it is checked against.
     min_rows: int = Field(1, ge=1)
 
+    # CHROMA_TIMEOUT_S — how long one call may wait without any answer.
+    # The library's default is NO limit: a stuck Chroma would hold a worker
+    # thread forever, and /score uses the same threads.
+    # 5 is a placeholder until the benchmark.
+    timeout_s: float = Field(5.0, gt=0)
+
 
 class ModelRegistrySettings(_GroupSettings):
     """Where the scoring checkpoint comes from. Serving only."""
