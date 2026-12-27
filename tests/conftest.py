@@ -137,13 +137,28 @@ class FakeEngine:
         return {"scores": scores, "word_count": 260, "token_count": 300, "truncated": False}
 
 
+MIN_ROWS = 100                            # CHROMA_MIN_ROWS in the test app
+
+
 class FakeChroma:
+    """rows: collection name -> row count. A name that is not in rows does
+    not exist, and get_collection raises, like the real client."""
+
+    def __init__(self, rows=None):
+        self.rows = {"essays": MIN_ROWS, "questions": MIN_ROWS} if rows is None else rows
+
     def heartbeat(self):
         return 1
+
+    def get_collection(self, name, embedding_function=None):
+        if name not in self.rows:
+            raise ValueError(f"Collection {name} does not exist")
+        return SimpleNamespace(count=lambda: self.rows[name])
 
 
 def make_app(
     redis_url: str, *, rate_limit=None, gate_settings=None, engine=None, rate_limited=True,
+    chroma_rows=None,
 ) -> FastAPI:
     """A FastAPI app with the REAL routers, limiter and gate, but fake
     model/Chroma/LLM objects. No lifespan, so nothing heavy loads.
@@ -157,7 +172,9 @@ def make_app(
 
     app = FastAPI()
     rl = rate_limit or rate_limit_settings()
-    app.state.settings = SimpleNamespace(rate_limit=rl)
+    app.state.settings = SimpleNamespace(
+        rate_limit=rl, chroma=SimpleNamespace(min_rows=MIN_ROWS),
+    )
     app.state.redis = _connect_redis(RedisSettings(redis_url=redis_url))
     app.state.rate_limiter = RateLimiter(app.state.redis, rl)
     app.state.score_gate = ScoreGate(gate_settings or ScoreGateSettings(
@@ -166,7 +183,7 @@ def make_app(
     app.state.inference_engine = engine or FakeEngine()
     app.state.embedding_model = object()
     app.state.llm_client = object()
-    app.state.chroma_client = FakeChroma()
+    app.state.chroma_client = FakeChroma(chroma_rows)
     for r in (scoring, feedback, health):
         app.include_router(r.router)
     if not rate_limited:

@@ -64,6 +64,13 @@ def embed(model: SentenceTransformer, texts: list[str]) -> list[list[float]]:
     return model.encode(texts, show_progress_bar=True).tolist()
 
 # ---------------------------------------------------------------------------
+# Verify helper
+# ---------------------------------------------------------------------------
+def wrong_counts(expected: int, counts: dict[str, int]) -> dict[str, int]:
+    """The collections whose row count differs from the CSV's. Empty = all good."""
+    return {name: n for name, n in counts.items() if n != expected}
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 def main(data_path: str, chroma_host: str, chroma_port: int):
@@ -160,9 +167,15 @@ def main(data_path: str, chroma_host: str, chroma_port: int):
         print(f"  questions: {end}/{total}")
 
     # --- verify ---
+    # Compared with the CSV, not only printed: a half-finished ingest must
+    # end with an error (exit code 1), not with "Ingest complete".
     print("\nVerification:")
-    print(f"  essays    count: {essays_col.count()}")
-    print(f"  questions count: {questions_col.count()}")
+    counts = {"essays": essays_col.count(), "questions": questions_col.count()}
+    print(f"  expected (CSV)  : {total}")
+    print(f"  essays    count: {counts['essays']}")
+    print(f"  questions count: {counts['questions']}")
+    if wrong_counts(total, counts):
+        sys.exit("ERROR: row counts do not match the CSV. Run ingest again.")
     print("\nIngest complete.")
 
 

@@ -74,6 +74,11 @@ class ChromaSettings(_GroupSettings):
     host: str = "localhost"   # CHROMA_HOST
     port: int = 8000          # CHROMA_PORT — "8000" is coerced to int, "abc" fails
 
+    # CHROMA_MIN_ROWS — /ready fails if a collection has fewer rows than this.
+    # Set by hand from the CSV, NEVER by ingest: the process that writes the
+    # data must not also set the number it is checked against.
+    min_rows: int = Field(1, ge=1)
+
 
 class ModelRegistrySettings(_GroupSettings):
     """Where the scoring checkpoint comes from. Serving only."""

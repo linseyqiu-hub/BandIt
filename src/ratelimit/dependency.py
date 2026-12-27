@@ -17,8 +17,9 @@ Flow for one request:
 `async def` on purpose: it only awaits redis.asyncio, so a rejected
 request never takes a worker thread. Never call blocking code here.
 
-Logging (agreed design): rejections INFO, limiter unavailable WARNING,
-client = first 8 hex chars of the key — never the raw IP.
+Logging (agreed design): accepted and rejected requests INFO, limiter
+unavailable WARNING, client = first 8 hex chars of the key — never the raw IP.
+Accepted lines let us count users: the number of different client values.
 """
 
 import logging
@@ -67,6 +68,7 @@ async def _enforce(request: Request, route: str) -> None:
             route, policy, e.reason,
         )
         if policy == "open":
+            _log_accepted(route, key)
             return
         raise HTTPException(
             status_code=503,
@@ -75,6 +77,7 @@ async def _enforce(request: Request, route: str) -> None:
         )
 
     if decision.allowed:
+        _log_accepted(route, key)
         return
 
     logger.info(
@@ -82,6 +85,10 @@ async def _enforce(request: Request, route: str) -> None:
         route, decision.bucket, decision.retry_after_s, log_id(key),
     )
     raise _rejection(decision)
+
+
+def _log_accepted(route: str, key: str) -> None:
+    logger.info("request accepted route=%s client=%s", route, log_id(key))
 
 
 def _rejection(decision: Decision) -> HTTPException:

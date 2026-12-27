@@ -8,7 +8,8 @@ Two endpoints, two different questions, two different consequences:
                          Failing means the process is wedged → restart it.
 
   /ready   (readiness) — "can this process serve a request right now?"
-                         Checks loaded models + reachable dependencies.
+                         Checks loaded models + reachable dependencies +
+                         that Chroma really holds our data.
                          Failing means stop routing traffic here, but do
                          NOT restart — restarting the API cannot fix Chroma.
                          Redis is reported in the body but never fails it.
@@ -28,6 +29,7 @@ from anyio import to_thread
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from core.chroma import count_rows
 from core.constants import MODEL_NAME
 from ratelimit.limiter import LimiterUnavailable
 
@@ -90,6 +92,20 @@ async def ready(request: Request):
     except Exception as exc:
         checks["chroma"] = False
         errors["chroma"] = type(exc).__name__
+
+    # Reachable is not enough: an empty Chroma answers heartbeat() too, and
+    # /feedback would then run without example essays and without an error.
+    min_rows = state.settings.chroma.min_rows
+    try:
+        rows = await to_thread.run_sync(count_rows, state)
+        checks["chroma_data"] = all(n >= min_rows for n in rows.values())
+        if not checks["chroma_data"]:
+            errors["chroma_data"] = (
+                f"essays={rows['essays']} questions={rows['questions']} min={min_rows}"
+            )
+    except Exception as exc:       # collection missing, or Chroma unreachable
+        checks["chroma_data"] = False
+        errors["chroma_data"] = type(exc).__name__
 
     # Redis: reported only. Uses the decision-7 timeouts (~0.5 s worst case).
     try:
