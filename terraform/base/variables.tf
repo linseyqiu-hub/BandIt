@@ -17,3 +17,9 @@ variable "data_disk_gb" {
   type        = number
   default     = 10
 }
+
+variable "images_to_keep" {
+  description = "How many images each ECR repository keeps. Older ones are deleted."
+  type        = number
+  default     = 10
+}
