@@ -16,7 +16,8 @@ resource "aws_iam_role" "server" {
 }
 
 # Permission: talk to SSM, so we can open a terminal without SSH.
-# Chunk 3 adds secrets and images. Nothing else is allowed (least privilege).
+# This AWS policy also allows reading any value in Parameter Store by its name.
+# Only BandIt's values are in this account.
 resource "aws_iam_role_policy_attachment" "ssm" {
   role       = aws_iam_role.server.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
@@ -27,3 +28,48 @@ resource "aws_iam_instance_profile" "server" {
   name = "bandit-server"
   role = aws_iam_role.server.name
 }
+
+# Permission: only what boot.sh and deploy.sh need.
+resource "aws_iam_role_policy" "app" {
+  name = "bandit-app"
+  role = aws_iam_role.server.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ReadSettingsAndSecrets"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/bandit/prod/*"
+      },
+      {
+        # AWS allows no smaller scope for the login itself.
+        Sid      = "LogInToECR"
+        Effect   = "Allow"
+        Action   = "ecr:GetAuthorizationToken"
+        Resource = "*"
+      },
+      {
+        # Download only. The server can't upload or delete images.
+        Sid    = "DownloadImages"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:BatchGetImage",
+        ]
+        Resource = local.base.ecr_repository_arns
+      },
+      {
+        Sid      = "ReadCSV"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${local.base.csv_bucket_arn}/*"
+      },
+    ]
+  })
+}
+
+# Gives us the account number, so it isn't written in this public repo.
+data "aws_caller_identity" "current" {}

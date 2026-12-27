@@ -30,6 +30,11 @@ resource "aws_instance" "server" {
   instance_type        = var.instance_type
   iam_instance_profile = aws_iam_instance_profile.server.name
 
+  # The scripts from boot.tf. They run only on a server's first start, so a
+  # change in them means: replace the server. `terraform plan` shows it first.
+  user_data_base64            = local.user_data
+  user_data_replace_on_change = true
+
   # Start with the card that already has the public IP.
   primary_network_interface {
     network_interface_id = aws_network_interface.server.id
@@ -66,6 +71,7 @@ resource "aws_instance" "server" {
     aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.https,
     aws_iam_role_policy_attachment.ssm,
+    aws_iam_role_policy.app,
   ]
 }
 

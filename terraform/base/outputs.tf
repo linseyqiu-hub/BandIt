@@ -24,3 +24,18 @@ output "ecr_repository_urls" {
   description = "Full address of each ECR repository, used to push and pull images."
   value       = { for name, repo in aws_ecr_repository.app : name => repo.repository_url }
 }
+
+output "ecr_repository_arns" {
+  description = "AWS's full names of the repositories, used in the server's permissions."
+  value       = [for repo in aws_ecr_repository.app : repo.arn]
+}
+
+output "csv_bucket" {
+  description = "Name of the bucket with the essay CSV."
+  value       = aws_s3_bucket.csv.bucket
+}
+
+output "csv_bucket_arn" {
+  description = "AWS's full name of the CSV bucket, used in the server's permissions."
+  value       = aws_s3_bucket.csv.arn
+}

@@ -1,0 +1,83 @@
+# The containers on the AWS server. compose.yaml is for the laptop.
+# Different here: images come from ECR, data goes to the data disk (/data),
+# and nothing is built.
+name: bandit
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  api:
+    image: ${REGISTRY}/bandit-api:${IMAGE_TAG}
+    logging: *default-logging
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"    # only from the server itself, not the internet
+    env_file:
+      - config.env               # the same file as on the laptop
+      - path: secrets.env        # written by deploy.sh
+        format: raw              # use the values exactly as they are
+    environment:
+      CHROMA_HOST: chroma
+      CHROMA_PORT: 8000
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - /data/models:/models
+    depends_on:
+      chroma:
+        condition: service_healthy
+      redis:
+        condition: service_started   # /score works without Redis
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+
+  # Runs only when asked. INGEST_TAG is given by hand.
+  ingest:
+    image: ${REGISTRY}/bandit-ingest:${INGEST_TAG:-not-set}
+    logging: *default-logging
+    profiles: [tools]
+    env_file:
+      - config.env               # no secrets
+    environment:
+      CHROMA_HOST: chroma
+      CHROMA_PORT: 8000
+    volumes:
+      - /opt/bandit/csv:/app/data:ro
+      - /data/models:/models
+    depends_on:
+      chroma:
+        condition: service_healthy
+
+  chroma:
+    image: chromadb/chroma:1.5.9
+    logging: *default-logging
+    restart: unless-stopped
+    volumes:
+      - /data/chroma:/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/localhost/8000"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  redis:
+    image: redis:7-alpine
+    logging: *default-logging
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - /data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
