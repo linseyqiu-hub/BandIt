@@ -25,5 +25,5 @@ variable "private_ip" {
 variable "real_certificate" {
   description = "false = test certificate while building. true = real one for the launch."
   type        = bool
-  default     = false
+  default     = true
 }
