@@ -74,6 +74,14 @@ resource "aws_iam_role_policy" "app" {
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = [for arn in local.base.log_group_arns : "${arn}:*"]
       },
+      {
+        # AWS allows no smaller resource here, so we limit it by the name space.
+        Sid       = "SendMemoryAndDiskNumbers"
+        Effect    = "Allow"
+        Action    = "cloudwatch:PutMetricData"
+        Resource  = "*"
+        Condition = { StringEquals = { "cloudwatch:namespace" = "BandIt" } }
+      },
     ]
   })
 }

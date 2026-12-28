@@ -1,4 +1,4 @@
-# What a new server gets on its first start: 6 files, then "run boot.sh".
+# What a new server gets on its first start: 7 files, then "run boot.sh".
 # AWS passes this text to the server, and cloud-init (part of Amazon Linux)
 # reads it once.
 
@@ -6,7 +6,7 @@ locals {
   # Git on Windows can add an invisible character at every line end. Linux
   # scripts break on it, so we remove it here.
   scripts = {
-    for name in ["boot.sh", "deploy.sh", "compose.prod.yaml", "Caddyfile"] :
+    for name in ["boot.sh", "deploy.sh", "compose.prod.yaml", "Caddyfile", "agent.json"] :
     name => replace(file("${path.module}/${name}"), "\r\n", "\n")
   }
   config_env = replace(file("${path.module}/../../env/config.env"), "\r\n", "\n")
@@ -37,6 +37,7 @@ locals {
       { path = "/opt/bandit/config.env", permissions = "0644", content = local.config_env },
       { path = "/opt/bandit/compose.prod.yaml", permissions = "0644", content = local.scripts["compose.prod.yaml"] },
       { path = "/opt/bandit/Caddyfile", permissions = "0644", content = local.scripts["Caddyfile"] },
+      { path = "/opt/bandit/agent.json", permissions = "0644", content = local.scripts["agent.json"] },
       { path = "/opt/bandit/deploy.sh", permissions = "0755", content = local.scripts["deploy.sh"] },
       { path = "/opt/bandit/boot.sh", permissions = "0755", content = local.scripts["boot.sh"] },
     ]

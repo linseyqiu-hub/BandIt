@@ -29,3 +29,9 @@ variable "domain" {
   type        = string
   default     = "essay-buddy.me"
 }
+
+variable "alarms_on" {
+  description = "true = alarms send email. false = they only show in AWS (while building)."
+  type        = bool
+  default     = true
+}

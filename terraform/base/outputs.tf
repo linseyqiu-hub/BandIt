@@ -49,3 +49,8 @@ output "log_group_arns" {
   description = "AWS's full names of the log groups, used in the server's permissions."
   value       = [for group in aws_cloudwatch_log_group.app : group.arn]
 }
+
+output "alerts_topic_arn" {
+  description = "AWS's full name of the mailing list. Needed once, to add an email address."
+  value       = aws_sns_topic.alerts.arn
+}

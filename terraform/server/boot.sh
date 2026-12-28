@@ -15,6 +15,16 @@ COMPOSE_VERSION=v5.8.1
 COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
 DISK_WAIT_S=120
 
+# --- 0. CloudWatch agent -----------------------------------------------------
+# Sends memory, disk and this log to CloudWatch. It is first, so we can read
+# from the laptop why a later step failed. If the agent itself fails, the app
+# must still start.
+step "0/5 install the CloudWatch agent"
+{ dnf install -y -q amazon-cloudwatch-agent &&
+  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+    -a fetch-config -m ec2 -s -c file:/opt/bandit/agent.json; } ||
+  echo "WARNING: no CloudWatch agent. Memory and disk alarms will not work."
+
 # --- 1. Docker + Compose -----------------------------------------------------
 # Amazon Linux has Docker, but not Compose. We download one exact version and
 # compare its fingerprint, so a changed file is never used.
