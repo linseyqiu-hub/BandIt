@@ -3,6 +3,15 @@
 # and nothing is built.
 name: bandit
 
+# The private network of these containers. Docker picks addresses from
+# 172.30.0.128 and up, so it can never give Caddy's address to another container.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          ip_range: 172.30.0.128/25
+
 x-logging: &default-logging
   driver: json-file
   options:
@@ -10,6 +19,26 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
+  # The front door: HTTPS outside, plain HTTP to the API inside.
+  caddy:
+    image: caddy:2.11.9-alpine
+    logging: *default-logging
+    restart: unless-stopped
+    ports:
+      - "80:80"                  # only sends visitors to https://
+      - "443:443"
+    env_file:
+      - server.env               # API_DOMAIN, ACME_CA
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /data/caddy:/data        # certificates survive a rebuild
+    networks:
+      default:
+        ipv4_address: 172.30.0.10
+    depends_on:
+      api:
+        condition: service_started
+
   api:
     image: ${REGISTRY}/bandit-api:${IMAGE_TAG}
     logging: *default-logging
@@ -21,6 +50,9 @@ services:
       - path: secrets.env        # written by deploy.sh
         format: raw              # use the values exactly as they are
     environment:
+      # Believe "the real visitor is 1.2.3.4" only when Caddy says it. Without
+      # this line, all users look like one user and share one rate limit.
+      FORWARDED_ALLOW_IPS: 172.30.0.10
       CHROMA_HOST: chroma
       CHROMA_PORT: 8000
       REDIS_URL: redis://redis:6379/0

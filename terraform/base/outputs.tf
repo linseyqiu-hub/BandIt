@@ -39,3 +39,8 @@ output "csv_bucket_arn" {
   description = "AWS's full name of the CSV bucket, used in the server's permissions."
   value       = aws_s3_bucket.csv.arn
 }
+
+output "api_domain" {
+  description = "Public name of the API. Caddy gets the certificate for it."
+  value       = aws_route53_record.api.fqdn
+}

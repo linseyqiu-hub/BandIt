@@ -1,0 +1,46 @@
+# Caddy's settings. Caddy is the only container that the internet can reach.
+# {$NAME} = a value from /opt/bandit/server.env (written by Terraform).
+{
+	# Who signs our certificate: Let's Encrypt's TEST service or the real one.
+	acme_ca {$ACME_CA}
+
+	# We don't change Caddy while it runs, so its control door stays closed.
+	admin off
+
+	# HTTP/3 needs UDP port 443, and our firewall has only TCP open.
+	servers {
+		protocols h1 h2
+	}
+
+	# Caddy's error logs contain visitor IPs and headers. We remove them.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>headers delete
+			}
+		}
+	}
+}
+
+# A site with a domain name: Caddy gets the certificate by itself and sends
+# http:// visitors to https://.
+{$API_DOMAIN} {
+	@public path /score /feedback /ready
+	handle @public {
+		# An essay is far smaller. Bigger requests get 413.
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy api:8000
+	}
+
+	# Everything else, such as /docs.
+	handle {
+		respond 404
+	}
+}

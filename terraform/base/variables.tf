@@ -23,3 +23,9 @@ variable "images_to_keep" {
   type        = number
   default     = 10
 }
+
+variable "domain" {
+  description = "Our domain. Its Route 53 zone was made once by hand."
+  type        = string
+  default     = "essay-buddy.me"
+}

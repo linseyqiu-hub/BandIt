@@ -82,6 +82,6 @@ systemctl daemon-reload
 
 # --- 5. Folders and start ----------------------------------------------------
 step "5/5 start the app"
-mkdir -p /data/chroma /data/redis /data/models
+mkdir -p /data/caddy /data/chroma /data/redis /data/models
 ./deploy.sh start
 step "boot finished"
