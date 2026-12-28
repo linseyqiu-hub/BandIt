@@ -12,17 +12,24 @@ networks:
         - subnet: 172.30.0.0/24
           ip_range: 172.30.0.128/25
 
-x-logging: &default-logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
+# Docker sends every line that a container prints to CloudWatch. Each container
+# names its own group below (terraform/base/logs.tf creates the groups).
+x-log-options: &log-options
+  tag: "{{.Name}}/{{.ID}}"       # every container writes its own file in the group
+  mode: non-blocking             # if CloudWatch is slow, the app does not wait
+  max-buffer-size: 4m            # lines wait here. If it is full, new lines are lost
+  cache-max-size: 10m            # small local copy, so `docker logs` still works
+  cache-max-file: "3"
 
 services:
   # The front door: HTTPS outside, plain HTTP to the API inside.
   caddy:
     image: caddy:2.11.9-alpine
-    logging: *default-logging
+    logging:
+      driver: awslogs
+      options:
+        <<: *log-options
+        awslogs-group: /bandit/prod/caddy
     restart: unless-stopped
     ports:
       - "80:80"                  # only sends visitors to https://
@@ -41,7 +48,11 @@ services:
 
   api:
     image: ${REGISTRY}/bandit-api:${IMAGE_TAG}
-    logging: *default-logging
+    logging:
+      driver: awslogs
+      options:
+        <<: *log-options
+        awslogs-group: /bandit/prod/api
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"    # only from the server itself, not the internet
@@ -74,7 +85,11 @@ services:
   # Runs only when asked. INGEST_TAG is given by hand.
   ingest:
     image: ${REGISTRY}/bandit-ingest:${INGEST_TAG:-not-set}
-    logging: *default-logging
+    logging:
+      driver: awslogs
+      options:
+        <<: *log-options
+        awslogs-group: /bandit/prod/ingest
     profiles: [tools]
     env_file:
       - config.env               # no secrets
@@ -90,7 +105,11 @@ services:
 
   chroma:
     image: chromadb/chroma:1.5.9
-    logging: *default-logging
+    logging:
+      driver: awslogs
+      options:
+        <<: *log-options
+        awslogs-group: /bandit/prod/chroma
     restart: unless-stopped
     volumes:
       - /data/chroma:/data
@@ -103,7 +122,11 @@ services:
 
   redis:
     image: redis:7-alpine
-    logging: *default-logging
+    logging:
+      driver: awslogs
+      options:
+        <<: *log-options
+        awslogs-group: /bandit/prod/redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     volumes:

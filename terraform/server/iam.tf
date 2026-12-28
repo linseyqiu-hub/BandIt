@@ -67,6 +67,13 @@ resource "aws_iam_role_policy" "app" {
         Action   = "s3:GetObject"
         Resource = "${local.base.csv_bucket_arn}/*"
       },
+      {
+        # Write only. The server can't read or delete logs.
+        Sid      = "WriteLogs"
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = [for arn in local.base.log_group_arns : "${arn}:*"]
+      },
     ]
   })
 }

@@ -44,3 +44,8 @@ output "api_domain" {
   description = "Public name of the API. Caddy gets the certificate for it."
   value       = aws_route53_record.api.fqdn
 }
+
+output "log_group_arns" {
+  description = "AWS's full names of the log groups, used in the server's permissions."
+  value       = [for group in aws_cloudwatch_log_group.app : group.arn]
+}
