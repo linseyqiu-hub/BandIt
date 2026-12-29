@@ -1,49 +1,27 @@
-import Nav             from './components/Nav'
-import EssayForm       from './components/EssayForm'
-import LoadingState    from './components/LoadingState'
-import ScoreResults    from './components/ScoreResults'
-import ErrorBanner     from './components/ErrorBanner'
-import FeedbackDisplay from './components/FeedbackDisplay'
-import { useScoring }  from './hooks/useScoring'
+import { useEffect } from 'react'
+import Header from './components/Header'
+import { usePath } from './hooks/usePath'
+import { useScoring } from './hooks/useScoring'
+import About from './pages/About'
+import Home from './pages/Home'
+import Privacy from './pages/Privacy'
+
+const TITLES = { '/about': 'About · Essay Buddy', '/privacy': 'Privacy · Essay Buddy' }
 
 export default function App() {
-  const {
-    question,   setQuestion,
-    essay,      setEssay,
-    tone,       setTone,
-    scores,     meta,
-    feedback,   feedbackLoading,
-    loading,    fieldError,
-    serverError,
-    handleSubmit,
-  } = useScoring()
+  const path = usePath()
+  // Lives here, not in Home: the essay and the score survive a visit to About.
+  const scoring = useScoring()
+
+  useEffect(() => {
+    document.title = TITLES[path] ?? 'Essay Buddy: check your IELTS Task 2 essay'
+  }, [path])
 
   return (
-    <div>
-      <Nav />
-
-      <EssayForm
-        question={question}   setQuestion={setQuestion}
-        essay={essay}         setEssay={setEssay}
-        tone={tone}           setTone={setTone}
-        onSubmit={handleSubmit}
-        loading={loading}
-        fieldError={fieldError}
-      />
-
-      <ErrorBanner message={serverError} />
-
-      {loading && <LoadingState />}
-
-      {scores && meta && !loading && (
-        <ScoreResults scores={scores} meta={meta} />
-      )}
-
-      {feedbackLoading && <LoadingState message="BandIt engine is thinking..." />}
-
-      {feedback && !feedbackLoading && (
-        <FeedbackDisplay feedback={feedback} tone={tone} />
-      )}
+    <div className="page">
+      <Header path={path} />
+      {path === '/about' ? <About /> : path === '/privacy' ? <Privacy /> : <Home s={scoring} />}
+      <footer className="wide">We don't save your essay. Essay Buddy is not connected to IELTS.</footer>
     </div>
   )
 }

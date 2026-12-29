@@ -1,123 +1,65 @@
-const autoResize = (e) => {
-  e.target.style.height = 'auto'
-  e.target.style.height = e.target.scrollHeight + 'px'
-}
+import { ESSAY_MAX_WORDS, ESSAY_MIN_WORDS } from '../config'
+import { EXAMPLE_ESSAY, EXAMPLE_QUESTION } from '../lib/example'
+import { countWords } from '../lib/notices'
 
-const textareaStyle = (hasError) => ({
-  width:        '100%',
-  height:       'auto',
-  minHeight:    80,
-  background:   '#fff',
-  border:       `0.5px solid ${hasError ? '#E24B4A' : '#e0e0e0'}`,
-  borderRadius: 8,
-  padding:      '10px 12px',
-  fontSize:     14,
-  fontFamily:   'inherit',
-  lineHeight:   1.6,
-  resize:       'none',
-  overflow:     'hidden',
-  outline:      'none',
-  transition:   'border-color 0.2s',
-  boxSizing:    'border-box',
-})
+const TONES = [['coaching', 'Friendly'], ['strict', 'Strict']]    // [what the API calls it, label]
 
-export default function EssayForm({
-  question,   setQuestion,
-  essay,      setEssay,
-  tone,       setTone,
-  onSubmit,
-  loading,
-  fieldError,
-}) {
+export default function EssayForm({ s }) {
+  function fillExample() {
+    s.setQuestion(EXAMPLE_QUESTION)
+    s.setEssay(EXAMPLE_ESSAY)
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-
-      <div>
-        <div style={{ fontSize: 13, color: '#888', marginBottom: 6 }}>Question</div>
-        <textarea
-          value={question}
-          placeholder="Paste the IELTS question here..."
-          style={textareaStyle(false)}
-          onChange={e => { setQuestion(e.target.value); autoResize(e) }}
-          onInput={autoResize}
-        />
-      </div>
-
-      <div>
-        <div style={{ fontSize: 13, color: '#888', marginBottom: 6 }}>Essay</div>
-        <textarea
-          value={essay}
-          placeholder="Paste your essay here..."
-          style={textareaStyle(!!fieldError)}
-          onChange={e => { setEssay(e.target.value); autoResize(e) }}
-          onInput={autoResize}
-        />
-        {fieldError && (
-          <div style={{
-            fontSize:   12,
-            color:      '#A32D2D',
-            marginTop:  4,
-            display:    'flex',
-            alignItems: 'center',
-            gap:        4,
-          }}>
-            ⚠ {fieldError}
-          </div>
-        )}
-      </div>
-
-      <div style={{
-        display:        'flex',
-        alignItems:     'center',
-        justifyContent: 'space-between',
-      }}>
-        <span style={{ fontSize: 13, color: '#888' }}>Feedback tone</span>
-        <div style={{
-          display:      'flex',
-          border:       '0.5px solid #e0e0e0',
-          borderRadius: 8,
-          overflow:     'hidden',
-        }}>
-          {['coaching', 'strict'].map(t => (
-            <button
-              key={t}
-              onClick={() => setTone(t)}
-              style={{
-                padding:    '6px 16px',
-                fontSize:   13,
-                cursor:     'pointer',
-                border:     'none',
-                background: tone === t ? '#f0f0f0' : 'transparent',
-                color:      tone === t ? '#222' : '#888',
-                fontWeight: tone === t ? 500 : 400,
-                transition: 'background 0.15s',
-              }}
-            >
-              {t.charAt(0).toUpperCase() + t.slice(1)}
-            </button>
-          ))}
+    <form
+      className="panel form" aria-label="Your essay" noValidate
+      onSubmit={e => { e.preventDefault(); s.submit() }}
+    >
+      <div className="field">
+        <div className="field-top">
+          <label htmlFor="question">Question</label>
+          <button type="button" className="text-button" onClick={fillExample}>Try an example</button>
         </div>
+        <textarea
+          id="question" rows="2" placeholder="Paste the task question"
+          value={s.question} onChange={e => s.setQuestion(e.target.value)}
+          aria-invalid={!!s.hints.question} aria-describedby="question-hint"
+        />
+        <p id="question-hint" className="hint" role="status">{s.hints.question}</p>
       </div>
 
-      <button
-        onClick={onSubmit}
-        disabled={loading}
-        style={{
-          width:        '100%',
-          padding:      11,
-          background:   loading ? '#9991d4' : '#534AB7',
-          border:       'none',
-          borderRadius: 8,
-          color:        '#fff',
-          fontSize:     14,
-          fontWeight:   500,
-          cursor:       loading ? 'not-allowed' : 'pointer',
-          transition:   'background 0.2s',
-        }}
-      >
-        {loading ? 'Scoring...' : 'Score my essay'}
-      </button>
+      <div className="field grow">
+        <div className="field-top">
+          <label htmlFor="essay">Your essay</label>
+          <span className="count">
+            {countWords(s.essay)} words ({ESSAY_MIN_WORDS} to {ESSAY_MAX_WORDS.toLocaleString('en')})
+          </span>
+        </div>
+        <textarea
+          id="essay" className="paper" rows="11" placeholder="Paste or write your essay"
+          value={s.essay} onChange={e => s.setEssay(e.target.value)}
+          aria-invalid={!!s.hints.essay} aria-describedby="essay-hint"
+        />
+        <p id="essay-hint" className="hint" role="status">{s.hints.essay}</p>
+      </div>
 
-    </div>
+      <div className="form-end">
+        <fieldset>
+          <legend>Feedback</legend>
+          {TONES.map(([value, label]) => (
+            <label key={value}>
+              <input
+                type="radio" name="tone" value={value}
+                checked={s.tone === value} onChange={() => s.setTone(value)}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        <button type="submit" className="main-button" disabled={s.busy}>
+          {s.waiting ? 'Reading…' : 'Score my essay'}
+        </button>
+      </div>
+    </form>
   )
 }

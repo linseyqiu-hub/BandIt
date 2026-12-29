@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/atkinson-hyperlegible": "^6.0.0",
+    "@fontsource/gabarito": "^6.0.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"
   },
