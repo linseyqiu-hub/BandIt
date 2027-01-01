@@ -67,6 +67,9 @@ services:
       CHROMA_HOST: chroma
       CHROMA_PORT: 8000
       REDIS_URL: redis://redis:6379/0
+      # Browsers show our answers only to a page from this address. It wins
+      # over the laptop's value in config.env.
+      CORS_ORIGINS: https://essay-buddy.me
     volumes:
       - /data/models:/models
     depends_on:

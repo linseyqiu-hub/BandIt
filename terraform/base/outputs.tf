@@ -54,3 +54,13 @@ output "alerts_topic_arn" {
   description = "AWS's full name of the mailing list. Needed once, to add an email address."
   value       = aws_sns_topic.alerts.arn
 }
+
+output "site_bucket" {
+  description = "Name of the website's bucket. frontend/upload.sh uses it."
+  value       = aws_s3_bucket.site.bucket
+}
+
+output "site_cloudfront_name" {
+  description = "CloudFront's own name for the website. Useful for tests."
+  value       = aws_cloudfront_distribution.site.domain_name
+}
